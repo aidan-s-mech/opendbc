@@ -91,6 +91,11 @@ static void honda_rx_hook(const CANPacket_t *msg) {
   // state machine to enter and exit controls for button enabling
   // 0x1A6 for the ILX, 0x296 for the Civic Touring
   if (msg_matches(msg, 0x1A6U, pt_bus) || msg_matches(msg, 0x296U, pt_bus)) {
+    // the car's button messages time how long ago openpilot last relayed them, see honda_bosch_fwd_hook
+    if (safety.honda_op_buttons_fresh > 0) {
+      safety.honda_op_buttons_fresh--;
+    }
+
     uint8_t button = (msg->data[0] & 0xE0U) >> 5;
 
     // enter controls on the falling edge of set or resume
@@ -254,6 +259,11 @@ static bool honda_tx_hook(const CANPacket_t *msg) {
     }
   }
 
+  // openpilot is relaying the buttons to the camera, see honda_bosch_fwd_hook
+  if (tx && msg_matches(msg, 0x296U, 2U)) {
+    safety.honda_op_buttons_fresh = 10;
+  }
+
   // Only tester present ("\x02\x3E\x80\x00\x00\x00\x00\x00") allowed on diagnostics address
   if (msg->addr == 0x18DAB0F1U) {
     if (GET_BYTES_64_LE(msg, 0, 8) != 0x0000000000803E02ULL) {
@@ -351,6 +361,7 @@ static safety_config honda_bosch_init(uint16_t param) {
     {0x33D, 0, 8, .check_relay = true},
     {0x1C8, 0, 8, .check_relay = true},
     {0x30C, 0, 8, .check_relay = true},
+    {0x296, 2, 4, .check_relay = false},
   };
 
   static const CanMsg HONDA_CANFD_TX_MSGS[] = {
@@ -450,10 +461,18 @@ static const safety_hooks honda_nidec_hooks = {
   .compute_checksum = honda_compute_checksum,
 };
 
+static bool honda_bosch_fwd_hook(int bus_num, int addr) {
+  // Radarless: openpilot relays SCM_BUTTONS (0x296) to the camera while engaged, so the driver can't turn on stock LKAS.
+  // Cancel, main, and brake all exit controls, which restores forwarding without relying on openpilot.
+  // The camera faults if this message goes missing, so only block it while openpilot's relayed messages are arriving.
+  return safety_setup.honda_bosch_radarless && safety.controls_allowed && (safety.honda_op_buttons_fresh > 0) && (bus_num == 0) && (addr == 0x296);
+}
+
 static const safety_hooks honda_bosch_hooks = {
   .init = honda_bosch_init,
   .rx = honda_rx_hook,
   .tx = honda_tx_hook,
+  .fwd = honda_bosch_fwd_hook,
   .get_counter = honda_get_counter,
   .get_checksum = honda_get_checksum,
   .compute_checksum = honda_compute_checksum,

@@ -472,6 +472,49 @@ class TestHondaBoschRadarlessSafetyBase(TestHondaBoschSafetyBase):
   FWD_BLACKLISTED_ADDRS = {2: [0xE4, 0x33D]}
   RELAY_MALFUNCTION_ADDRS = {0: (0xE4, 0x33D)}  # STEERING_CONTROL
 
+  def _buttons_relayed(self):
+    # nothing but the button message is ever blocked
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, 0x296))
+    for addr in (0x158, 0x17C, 0x1A6, 0x295, 0x297, 0x326):
+      self.assertEqual(2, self.safety.safety_fwd_hook(0, addr))
+    return self.safety.safety_fwd_hook(0, 0x296) == -1
+
+  def test_buttons_fwd(self):
+    # SCM_BUTTONS (0x296) is only blocked while engaged and openpilot is relaying it to the camera
+    self.assertFalse(self._buttons_relayed())
+    self.safety.set_controls_allowed(True)
+    self.assertFalse(self._buttons_relayed())
+    self.assertTrue(self._tx(self._button_msg(Btn.NONE, bus=2)))
+    self.assertTrue(self._buttons_relayed())
+    self.safety.set_controls_allowed(False)
+    self.assertFalse(self._buttons_relayed())
+
+  def test_buttons_fwd_restored_on_timeout(self):
+    # if openpilot stops relaying, the car's own messages go through again after 10 frames
+    self.safety.set_controls_allowed(True)
+    self.assertTrue(self._tx(self._button_msg(Btn.NONE, bus=2)))
+    for i in range(10):
+      self.assertTrue(self._buttons_relayed(), i)
+      self._rx(self._button_msg(Btn.NONE, main_on=True, bus=self.PT_BUS))
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.assertFalse(self._buttons_relayed())
+    # a blocked message doesn't count as relaying
+    self.safety.set_controls_allowed(False)
+    self.assertFalse(self._tx(self._button_msg(Btn.NONE, bus=2)))
+    self.safety.set_controls_allowed(True)
+    self.assertFalse(self._buttons_relayed())
+
+  def test_buttons_fwd_restored_by_driver(self):
+    # the driver's cancel and main presses must reach the camera even if openpilot keeps relaying buttons
+    for btn in (Btn.CANCEL, Btn.MAIN):
+      self._rx(self._button_msg(Btn.NONE, main_on=True, bus=self.PT_BUS))
+      self.safety.set_controls_allowed(True)
+      self.assertTrue(self._tx(self._button_msg(Btn.NONE, bus=2)))
+      self.assertTrue(self._buttons_relayed())
+      self._rx(self._button_msg(btn, main_on=True, bus=self.PT_BUS))
+      self.assertFalse(self.safety.get_controls_allowed())
+      self.assertFalse(self._buttons_relayed())
+
 
 class TestHondaBoschRadarlessSafety(HondaPcmEnableBase, TestHondaBoschRadarlessSafetyBase):
   """
@@ -494,7 +537,7 @@ class TestHondaBoschRadarlessLongSafety(common.LongitudinalAccelSafetyTest, Hond
   """
   SAFETY_PARAM = HondaSafetyFlags.RADARLESS | HondaSafetyFlags.BOSCH_LONG
 
-  TX_MSGS = [[0xE4, 0], [0x33D, 0], [0x1C8, 0], [0x30C, 0]]
+  TX_MSGS = [[0xE4, 0], [0x33D, 0], [0x1C8, 0], [0x30C, 0], [0x296, 2]]
   FWD_BLACKLISTED_ADDRS = {2: [0xE4, 0x33D, 0x1C8, 0x30C]}
   RELAY_MALFUNCTION_ADDRS = {0: (0xE4, 0x1C8, 0x30C, 0x33D)}
 

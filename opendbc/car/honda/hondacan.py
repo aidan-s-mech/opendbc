@@ -216,13 +216,16 @@ def create_legacy_brake_command(packer, bus):
   return packer.make_can_msg("LEGACY_BRAKE_COMMAND", bus, {})
 
 
-def spam_buttons_command(packer, CAN, button_val, CP):
+def spam_buttons_command(packer, CAN, cruise_button, cruise_setting, ambient_light, CP):
   values = {
-    'CRUISE_BUTTONS': button_val,
-    'CRUISE_SETTING': 0,
+    'CRUISE_BUTTONS': cruise_button,
+    'CRUISE_SETTING': cruise_setting,
   }
   # send buttons to camera on radarless (camera does ACC) cars
-  bus = CAN.camera if CP.flags & HondaFlags.BOSCH_RADARLESS else CAN.pt
+  bus = CAN.pt
+  if CP.flags & HondaFlags.BOSCH_RADARLESS:
+    bus = CAN.camera
+    values['AMBIENT_LIGHT_MAYBE'] = ambient_light
   return packer.make_can_msg("SCM_BUTTONS", bus, values)
 
 
